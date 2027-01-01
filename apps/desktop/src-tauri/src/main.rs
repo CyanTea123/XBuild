@@ -25,15 +25,31 @@ fn host_entry(app: &AppHandle) -> Result<String, String> {
         return Ok(entry);
     }
     if cfg!(debug_assertions) {
-        Ok(format!("{}/../host/src/main.mjs", env!("CARGO_MANIFEST_DIR")))
+        Ok(format!("{}/../../host/src/main.mjs", env!("CARGO_MANIFEST_DIR")))
     } else {
         let dir = app.path().resource_dir().map_err(|e| e.to_string())?;
         Ok(dir.join("host/src/main.mjs").to_string_lossy().into_owned())
     }
 }
 
+fn bundled_node(app: &AppHandle) -> Option<String> {
+    // The host requires Node >= 22.19, but the system node on many Linux
+    // desktops is older (Debian ships v20). Ship a known-good node binary in
+    // the bundle resources and prefer it over whatever is on PATH.
+    let dir = app.path().resource_dir().ok()?;
+    let candidate = dir.join("runtime/node");
+    if candidate.is_file() {
+        return Some(candidate.to_string_lossy().into_owned());
+    }
+    None
+}
+
 fn spawn_host(app: &AppHandle) -> Result<(), String> {
-    let node = std::env::var("XBUILD_NODE").unwrap_or_else(|_| "node".to_string());
+    let node = std::env::var("XBUILD_NODE")
+        .ok()
+        .filter(|value| !value.is_empty())
+        .or_else(|| bundled_node(app))
+        .unwrap_or_else(|| "node".to_string());
     let entry = host_entry(app)?;
     let mut child = Command::new(&node)
         .arg(&entry)

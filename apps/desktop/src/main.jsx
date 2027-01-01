@@ -393,7 +393,7 @@ import { isMacPlatform, macChordView } from "./pane-keys-model.mjs";
 const MAC_KEYS = isMacPlatform();
 // Windows build: <html data-platform="win32"> keeps the native window controls' corner free and drops the
 // traffic lights' spacer (style.css); macOS keeps its titlebar as is.
-const HOST_PLATFORM = typeof navigator !== "undefined" && /Win/i.test(navigator.platform || "") ? "win32" : "darwin";
+const HOST_PLATFORM = typeof navigator !== "undefined" && /Win/i.test(navigator.platform || "") ? "win32" : /Linux/i.test(navigator.platform || "") ? "linux" : "darwin";
 if (typeof document !== "undefined") document.documentElement.dataset.platform = HOST_PLATFORM;
 // The titlebar under the caption buttons is whichever header reaches the window's top-right corner (side panes are
 // inset cards, 8px from the edge): the session
