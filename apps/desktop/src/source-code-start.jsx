@@ -38,7 +38,7 @@ export function SourceCodeStart({ ready, folders, folder, onSelect, onChoose, ch
   const environments = order.flatMap(id => rows.find(row => row.id === id) ?? []);
   const host = useMemo(() => ({ settled: ready, splitPane, onOpenSession, sessions: startWaitingSessions(sessions) }),
     [ready, splitPane, onOpenSession, sessions]);
-  const setupRows = startSetupRows({ folder, sessions, workspace, worktree, starting, status: git?.folder === folder ? git.status : undefined }).map(row => ({
+  const setupRows = startSetupRows({ folder, sessions, workspace, worktree, starting, status: git && git.folder === folder ? git.status : undefined }).map(row => ({
     card: row.card,
     // M8's messages (with their ids: formatjs refuses a descriptor without one).
     title: row.action === 'resume' ? intl.formatMessage({ defaultMessage: 'Resume “{title}”', id: 'ycaFd/l54A' }, { title: row.card.title }) : undefined,

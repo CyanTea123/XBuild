@@ -4,6 +4,7 @@ import { createDispatcher } from "./dispatcher.mjs";
 import { createSettingsStore } from "./settings-store.mjs";
 import { startCoreManager } from "./core-manager.mjs";
 import { registerHandlers } from "./handlers/index.mjs";
+import { SHUTDOWN as SHUTDOWN_TERMINALS } from "./handlers/terminal-service.mjs";
 
 const [major, minor] = process.versions.node.split(".").map(Number);
 if (major < 22 || (major === 22 && minor < 19)) {
@@ -11,7 +12,10 @@ if (major < 22 || (major === 22 && minor < 19)) {
   process.exit(1);
 }
 
-const dataRoot = process.env.XBUILD_DATA ?? `${process.env.HOME}/Library/Application Support/XBuild`;
+const defaultDataRoot = process.platform === "darwin"
+  ? `${process.env.HOME}/Library/Application Support/XBuild`
+  : `${process.env.XDG_DATA_HOME ?? `${process.env.HOME}/.local/share`}/XBuild`;
+const dataRoot = process.env.XBUILD_DATA ?? defaultDataRoot;
 const log = (message) => process.stderr.write(`${message}\n`);
 
 const hub = createBroadcastHub();
@@ -37,7 +41,7 @@ const coreManager = await startCoreManager({
   log,
   onServerRequest: (message) => coreServerRequestSink?.(message),
 });
-const handlers = await registerHandlers({ dataRoot, settings, coreManager, broadcast: hub.broadcast,
+const handlers = await registerHandlers({ dataRoot, settings, coreManager, broadcast: hub.broadcast, broadcastTerminal: hub.broadcastTerminal,
   setCoreServerRequestSink(fn, clear) {
     coreServerRequestSink = fn;
     clearTurn = clear;
@@ -69,9 +73,17 @@ const server = await startWsServer({
 
 process.stdout.write(`XBUILD_READY ${JSON.stringify({ port: server.port, token: server.token })}\n`);
 
+let shuttingDown = false;
 const shutdown = () => {
+  if (shuttingDown) return;
+  shuttingDown = true;
+  // 先清理终端：结束 Python 宿主及其整个进程组，避免退出后残留孤儿 shell。
+  try { handlers[SHUTDOWN_TERMINALS]?.(); } catch (error) { log(`[host] terminal shutdown failed: ${error.message}`); }
   coreManager.stop();
-  server.close().finally(() => process.exit(0));
+  // 若 WS 客户端未及时关闭连接，超时后强制退出，保证 host 不会挂死。
+  const forceExit = setTimeout(() => process.exit(0), 3000);
+  forceExit.unref();
+  server.close().finally(() => { clearTimeout(forceExit); process.exit(0); });
 };
 process.on("SIGTERM", shutdown);
 process.on("SIGINT", shutdown);

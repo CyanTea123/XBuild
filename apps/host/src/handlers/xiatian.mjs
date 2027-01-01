@@ -439,7 +439,7 @@ export function createXiatianHandlers({ dataRoot, saveProvider, settings, broadc
         const { data } = await request("/api/xbuild/device/start", { body: client });
         const url = new URL(data.verification_uri, origin);
         if (url.origin !== origin || url.pathname !== "/xbuild/device") throw new Error("Invalid Xiatian AI verification URL.");
-        await open("/usr/bin/open", [url.href]);
+        await open(process.platform === "darwin" ? "/usr/bin/open" : "xdg-open", [url.href]);
         pending = { code: data.device_code, expires: Date.now() + data.expires_in * 1000 };
         return { waiting: true, interval: data.interval };
       }

@@ -1,11 +1,15 @@
-import { stat, statfs, readdir, readFile } from "node:fs/promises";
+import { stat, statfs, readdir, readFile, realpath } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 import { record } from "./sidebar.mjs";
 import { execFile } from "node:child_process";
+import { homedir } from "node:os";
 import { promisify } from "node:util";
 import path from "node:path";
+import { findBinary } from "./bin-lookup.mjs";
 
 const exec = promisify(execFile);
+// PATH 查找不 spawn shell，结果带短期缓存；避免 installed-editors 每次启动起 4 个 sh。
+const hasBinary = async (bin) => Boolean(await findBinary(bin));
 const directory = async (cwd) => typeof cwd === "string" && path.isAbsolute(cwd) && !!(await stat(cwd).catch(() => null))?.isDirectory();
 
 async function commands(dir) {
@@ -36,8 +40,12 @@ function environments(raw) {
     starred: Array.isArray(raw?.starred) ? raw.starred.filter(id => typeof id === "string") : [] };
 }
 
-const editors = [{ type: "vscode", name: "Visual Studio Code" }, { type: "cursor", name: "Cursor" },
-  { type: "zed", name: "Zed" }, { type: "xcode", name: "Xcode" }];
+const editors = [
+  { type: "vscode", name: "Visual Studio Code", mac: "Visual Studio Code", bin: "code", paths: ["/usr/share/code", "/opt/visual-studio-code"] },
+  { type: "cursor", name: "Cursor", mac: "Cursor", bin: "cursor", paths: ["/usr/share/cursor", "/opt/cursor"] },
+  { type: "zed", name: "Zed", mac: "Zed", bin: "zed", paths: ["/usr/share/zed", "/opt/zed"] },
+  { type: "xcode", name: "Xcode", mac: "Xcode", bin: null, paths: [] },
+];
 export function createDesktopStateHandlers({ dataRoot, settings, broadcast }) {
   const windowState = {};
   const remember = (key) => async (value) => {
@@ -49,6 +57,18 @@ export function createDesktopStateHandlers({ dataRoot, settings, broadcast }) {
       windowState.dirty = Array.isArray(paths) ? paths.filter(file => typeof file === "string") : [];
       return windowState.dirty.length;
     },
+    // Electron main.cjs 的 folder 动作：无 path 时由壳弹出选择对话框（见 desktop-shim.js），
+    // 带 path 时校验为真实目录（realpath），非 additional 选择顺便把 cwd 存进配置。
+    async folder({ path: candidate, additional } = {}) {
+      if (typeof candidate !== "string" || !candidate.trim()) return null;
+      let target = candidate.trim();
+      if (target === "~" || target.startsWith("~/")) target = path.join(homedir(), target.slice(1));
+      if (!path.isAbsolute(target)) return null;
+      const resolved = await realpath(target).catch(() => null);
+      if (!resolved || !(await stat(resolved).catch(() => null))?.isDirectory()) return null;
+      if (!additional) await settings.update(data => ({ ...data, cwd: resolved }));
+      return resolved;
+    },
     "default-browser-name": () => null,
     "computer-use:in-use": () => [],
     dictation({ op }) {
@@ -57,13 +77,23 @@ export function createDesktopStateHandlers({ dataRoot, settings, broadcast }) {
     },
     async "installed-editors"() {
       const installed = [];
-      for (const editor of editors) if (await directory(`/Applications/${editor.name}.app`)) installed.push(editor);
+      for (const editor of editors) {
+        const found = process.platform === "darwin"
+          ? await directory(`/Applications/${editor.mac}.app`)
+          : (await hasBinary(editor.bin)) || (await Promise.all(editor.paths.map(directory))).some(Boolean);
+        if (found) installed.push({ type: editor.type, name: editor.name });
+      }
       return installed;
     },
     async "open-in-editor"({ type, path: target }) {
       const editor = editors.find(item => item.type === type);
       if (!editor || typeof target !== "string" || !path.isAbsolute(target)) throw new Error("请选择可用的编辑器和文件");
-      await exec("/usr/bin/open", ["-a", editor.name, target], { timeout: 5000 });
+      if (process.platform === "darwin") await exec("/usr/bin/open", ["-a", editor.mac, target], { timeout: 5000 });
+      else {
+        const bin = await findBinary(editor.bin);
+        if (!bin) throw new Error("未找到该编辑器");
+        await exec(bin, [target], { timeout: 5000 });
+      }
       return { ok: true };
     },
     async "custom-commands"({ op, cwd }) {
